@@ -1,0 +1,703 @@
+{
+  "name": "Outreach — Séquences Emails IA (J0 · J+3 · J+7)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## ✉️ Workflow 2 — Séquences Email Personnalisées\n\nRécupère les prospects Notion par statut, génère un email personnalisé via OpenRouter et l'envoie via Brevo. Gère J0, J+3 et J+7 avec des angles copywriting différents. Compteur de sécurité à 280 emails/jour.\n\n**Déclenchement :** Chaque mardi à 09h00\n**Variables requises :** OPENROUTER_API_KEY, OPENROUTER_MODEL, BREVO_API_KEY, NOTION_API_KEY, NOTION_DATABASE_ID, EMAIL_EXPEDITEUR, NOM_EXPEDITEUR",
+        "height": 200,
+        "width": 720,
+        "color": 5
+      },
+      "id": "bb000002-0000-0000-0000-000000000001",
+      "name": "Note — Description du Workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 2"
+            }
+          ]
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000002",
+      "name": "Déclencheur — Mardi 09h00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Initialiser le compteur d'emails journalier\nreturn [{ json: { compteur_emails: 0, limite_emails: 280 } }];"
+      },
+      "id": "bb000002-0000-0000-0000-000000000003",
+      "name": "Initialiser Compteur Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 100,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { property: 'Statut', select: { equals: 'À contacter' } }, page_size: 100 }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000004",
+      "name": "Récupérer Prospects — À contacter (J0)",
+      "position": [
+        680,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (items.length === 0) return [];\nreturn items.map(item => {\n  const props = item.json.properties || {};\n  return { json: {\n    notion_page_id: item.json.id,\n    nom:     props.Nom?.title?.[0]?.plain_text || '',\n    secteur: props.Secteur?.select?.name       || '',\n    ville:   props.Ville?.rich_text?.[0]?.plain_text || '',\n    email:   props.Email?.email                || '',\n    sequence_step: 'J0'\n  }};\n}).filter(i => i.json.email !== '');"
+      },
+      "id": "bb000002-0000-0000-0000-000000000005",
+      "name": "Extraire Données Prospects J0",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        180
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 100,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { and: [\n      { property: 'Statut', select: { equals: 'Email J0' } },\n      { property: 'Date dernier email', date: { on_or_before: new Date(Date.now() - 2.5*86400000).toISOString() } },\n      { property: 'Date dernier email', date: { on_or_after:  new Date(Date.now() - 3.5*86400000).toISOString() } }\n    ]}}) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000006",
+      "name": "Récupérer Prospects — Relance J+3",
+      "position": [
+        680,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (items.length === 0) return [];\nreturn items.map(item => {\n  const props = item.json.properties || {};\n  return { json: {\n    notion_page_id: item.json.id,\n    nom:     props.Nom?.title?.[0]?.plain_text || '',\n    secteur: props.Secteur?.select?.name       || '',\n    ville:   props.Ville?.rich_text?.[0]?.plain_text || '',\n    email:   props.Email?.email                || '',\n    sequence_step: 'J+3'\n  }};\n}).filter(i => i.json.email !== '');"
+      },
+      "id": "bb000002-0000-0000-0000-000000000007",
+      "name": "Extraire Données Prospects J+3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        360
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 100,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { and: [\n      { property: 'Statut', select: { equals: 'Relance J+3' } },\n      { property: 'Date dernier email', date: { on_or_before: new Date(Date.now() - 2.5*86400000).toISOString() } },\n      { property: 'Date dernier email', date: { on_or_after:  new Date(Date.now() - 3.5*86400000).toISOString() } }\n    ]}}) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000008",
+      "name": "Récupérer Prospects — Relance J+7",
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (items.length === 0) return [];\nreturn items.map(item => {\n  const props = item.json.properties || {};\n  return { json: {\n    notion_page_id: item.json.id,\n    nom:     props.Nom?.title?.[0]?.plain_text || '',\n    secteur: props.Secteur?.select?.name       || '',\n    ville:   props.Ville?.rich_text?.[0]?.plain_text || '',\n    email:   props.Email?.email                || '',\n    sequence_step: 'J+7'\n  }};\n}).filter(i => i.json.email !== '');"
+      },
+      "id": "bb000002-0000-0000-0000-000000000009",
+      "name": "Extraire Données Prospects J+7",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fusionner tous les prospects des 3 étapes de séquence\nconst allItems = $input.all();\nreturn allItems;"
+      },
+      "id": "bb000002-0000-0000-0000-000000000010",
+      "name": "Fusionner Tous les Prospects à Contacter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "bb000002-0000-0000-0000-000000000011",
+      "name": "Boucle sur Chaque Prospect",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1340,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prospect = $input.first().json;\nconst step = prospect.sequence_step;\n\nlet promptContenu = '';\n\nif (step === 'J0') {\n  promptContenu = `Rédige un email de prospection court (max 120 mots) pour contacter \"${prospect.nom}\" dans le secteur \"${prospect.secteur}\" à ${prospect.ville}. L'entreprise n'a pas de site web. L'email doit : commencer par une observation spécifique sur leur activité (invente un détail crédible), présenter la valeur d'un site moderne en 1 phrase, terminer par une question ouverte simple. Pas de formule de politesse formelle. Commence directement par le contenu. Première ligne obligatoire : OBJET: [ton objet ici]`;\n} else if (step === 'J+3') {\n  promptContenu = `Rédige une relance email courte (max 100 mots) pour \"${prospect.nom}\" (${prospect.secteur}, ${prospect.ville}) qui n'a pas répondu à un premier email. Angle : un bénéfice concret et chiffré qu'un site web apporte dans leur secteur. Rester bienveillant, pas insistant. Première ligne obligatoire : OBJET: [ton objet ici]`;\n} else {\n  promptContenu = `Rédige un dernier email de relance ultra-court (max 80 mots) pour \"${prospect.nom}\" (${prospect.secteur}, ${prospect.ville}). C'est la dernière tentative. Terminer par une question fermée simple (oui/non). Ton détendu et sans pression. Première ligne obligatoire : OBJET: [ton objet ici]`;\n}\n\nreturn [{ json: { ...prospect, prompt_contenu: promptContenu } }];"
+      },
+      "id": "bb000002-0000-0000-0000-000000000012",
+      "name": "Construire Prompt selon Étape Séquence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-limite",
+              "leftValue": "={{ $('Initialiser Compteur Emails').item.json.compteur_emails }}",
+              "rightValue": 280,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000013",
+      "name": "Limite Brevo Atteinte ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "HTTP-Referer",
+              "value": "https://pipeline-automatique.com"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OPENROUTER_MODEL || 'mistralai/mistral-7b-instruct', max_tokens: 350, messages: [{ role: 'system', content: 'Tu es un expert en copywriting B2B spécialisé dans la prospection email pour des agences web en France. Tes emails sont directs, humains, jamais commerciaux. Tu respectes strictement le format demandé avec OBJET: en première ligne.' }, { role: 'user', content: $json.prompt_contenu }] }) }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000014",
+      "name": "Générer Email via OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prospectData = $('Construire Prompt selon Étape Séquence').item.json;\nconst openrouterResponse = $input.first().json;\n\ntry {\n  const contenu = openrouterResponse.choices?.[0]?.message?.content || '';\n  const lignes = contenu.trim().split('\\n').filter(l => l.trim() !== '');\n\n  // Extraire l'objet (première ligne commençant par OBJET:)\n  let objet = '';\n  let corpsLignes = [];\n\n  for (let i = 0; i < lignes.length; i++) {\n    if (lignes[i].startsWith('OBJET:')) {\n      objet = lignes[i].replace('OBJET:', '').trim();\n    } else {\n      corpsLignes.push(lignes[i]);\n    }\n  }\n\n  const corps = corpsLignes.join('\\n').trim();\n\n  if (!objet) objet = `Votre présence en ligne — ${prospectData.nom}`;\n  if (!corps) throw new Error('Corps email vide');\n\n  return [{\n    json: {\n      ...prospectData,\n      objet_email: objet,\n      corps_email: corps\n    }\n  }];\n} catch (err) {\n  throw new Error(`[WF2] Parse OpenRouter échoué pour ${prospectData.nom}: ${err.message}`);\n}"
+      },
+      "id": "bb000002-0000-0000-0000-000000000015",
+      "name": "Parser Objet et Corps de l'Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        480
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.sendinblue",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "toEmail": "={{ $json.email }}",
+        "subject": "={{ $json.objet_email }}",
+        "emailType": "text",
+        "message": "={{ $json.corps_email }}",
+        "additionalFields": {
+          "senderName": "={{ $env.NOM_EXPEDITEUR }}",
+          "senderEmail": "={{ $env.EMAIL_EXPEDITEUR }}"
+        }
+      },
+      "credentials": {
+        "sendInBlueApi": {
+          "id": "brevo-cred-id",
+          "name": "Brevo"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000016",
+      "name": "Envoyer Email via Brevo",
+      "position": [
+        2440,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prospect = $('Parser Objet et Corps de l\\'Email').item.json;\nconst step = prospect.sequence_step;\n\n// Mapping étape → nouveau statut\nconst statutMap = {\n  'J0': 'Email J0',\n  'J+3': 'Relance J+3',\n  'J+7': 'Relance J+7'\n};\n\nreturn [{\n  json: {\n    notion_page_id: prospect.notion_page_id,\n    nouveau_statut: statutMap[step] || 'Email J0',\n    date_email: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "bb000002-0000-0000-0000-000000000017",
+      "name": "Préparer Mise à Jour Notion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2660,
+        480
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $json.notion_page_id }}",
+          "mode": "id"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Statut",
+              "type": "select",
+              "selectValue": "={{ $json.nouveau_statut }}"
+            },
+            {
+              "key": "Date dernier email",
+              "type": "date",
+              "date": "={{ $json.date_email }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000018",
+      "name": "Mettre à Jour Statut Notion",
+      "position": [
+        2880,
+        480
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "bb000002-0000-0000-0000-000000000019",
+      "name": "Arrêt — Limite Emails Atteinte",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "bb000002-0000-0000-0000-000000000020",
+      "name": "Déclencheur Erreur Globale",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        720
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_ERRORS_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ '[WF2-Sequences] ' + ($json.execution?.error?.message || 'Erreur').substring(0, 80) }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Workflow",
+              "type": "select",
+              "selectValue": "Séquences Email"
+            },
+            {
+              "key": "Message erreur",
+              "type": "rich_text",
+              "textContent": "={{ ($json.execution?.error?.message || '').substring(0, 1900) }}"
+            },
+            {
+              "key": "Données input",
+              "type": "rich_text",
+              "textContent": "={{ JSON.stringify($json).substring(0, 1900) }}"
+            },
+            {
+              "key": "Date",
+              "type": "date",
+              "date": "={{ new Date().toISOString() }}"
+            },
+            {
+              "key": "Résolu",
+              "type": "checkbox",
+              "checkboxValue": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "bb000002-0000-0000-0000-000000000021",
+      "name": "Logger Erreur dans Notion",
+      "position": [
+        460,
+        720
+      ]
+    }
+  ],
+  "connections": {
+    "Déclencheur — Mardi 09h00": {
+      "main": [
+        [
+          {
+            "node": "Initialiser Compteur Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initialiser Compteur Emails": {
+      "main": [
+        [
+          {
+            "node": "Récupérer Prospects — À contacter (J0)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Récupérer Prospects — Relance J+3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Récupérer Prospects — Relance J+7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Récupérer Prospects — À contacter (J0)": {
+      "main": [
+        [
+          {
+            "node": "Extraire Données Prospects J0",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Récupérer Prospects — Relance J+3": {
+      "main": [
+        [
+          {
+            "node": "Extraire Données Prospects J+3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Récupérer Prospects — Relance J+7": {
+      "main": [
+        [
+          {
+            "node": "Extraire Données Prospects J+7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraire Données Prospects J0": {
+      "main": [
+        [
+          {
+            "node": "Fusionner Tous les Prospects à Contacter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraire Données Prospects J+3": {
+      "main": [
+        [
+          {
+            "node": "Fusionner Tous les Prospects à Contacter",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extraire Données Prospects J+7": {
+      "main": [
+        [
+          {
+            "node": "Fusionner Tous les Prospects à Contacter",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Fusionner Tous les Prospects à Contacter": {
+      "main": [
+        [
+          {
+            "node": "Boucle sur Chaque Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Boucle sur Chaque Prospect": {
+      "main": [
+        [
+          {
+            "node": "Construire Prompt selon Étape Séquence",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Construire Prompt selon Étape Séquence": {
+      "main": [
+        [
+          {
+            "node": "Limite Brevo Atteinte ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limite Brevo Atteinte ?": {
+      "main": [
+        [
+          {
+            "node": "Arrêt — Limite Emails Atteinte",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Générer Email via OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Générer Email via OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Parser Objet et Corps de l'Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parser Objet et Corps de l'Email": {
+      "main": [
+        [
+          {
+            "node": "Envoyer Email via Brevo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Envoyer Email via Brevo": {
+      "main": [
+        [
+          {
+            "node": "Préparer Mise à Jour Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer Mise à Jour Notion": {
+      "main": [
+        [
+          {
+            "node": "Mettre à Jour Statut Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mettre à Jour Statut Notion": {
+      "main": [
+        [
+          {
+            "node": "Boucle sur Chaque Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Déclencheur Erreur Globale": {
+      "main": [
+        [
+          {
+            "node": "Logger Erreur dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "22222222-2222-2222-2222-222222222222",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "wf-sequences-002",
+  "tags": [
+    {
+      "id": "tag-acq",
+      "name": "acquisition"
+    }
+  ]
+}

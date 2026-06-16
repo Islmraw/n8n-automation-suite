@@ -1,0 +1,686 @@
+{
+  "name": "Qualification IA — Analyse des Réponses",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🤖 Workflow 3 — Qualification IA des Réponses\n\nLit les emails non-lus de l'inbox de prospection, les classifie (CHAUD/TIÈDE/FROID) via OpenRouter, met à jour Notion et envoie une alerte Telegram pour les leads CHAUDS.\n\n**Déclenchement :** Toutes les 2 heures\n**Variables requises :** OPENROUTER_API_KEY, OPENROUTER_MODEL, NOTION_API_KEY, NOTION_DATABASE_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID\n**Credential Gmail requis :** configurer OAuth2 Gmail dans N8N",
+        "height": 200,
+        "width": 720,
+        "color": 4
+      },
+      "id": "cc000003-0000-0000-0000-000000000001",
+      "name": "Note — Description du Workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000002",
+      "name": "Déclencheur — Toutes les 2 Heures",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 50,
+        "filters": {
+          "q": "is:unread -from:me",
+          "labelIds": [
+            "INBOX"
+          ]
+        },
+        "options": {}
+      },
+      "id": "cc000003-0000-0000-0000-000000000003",
+      "name": "Lire Emails Non-Lus Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-credential-id",
+          "name": "Gmail Prospection"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-emails",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000004",
+      "name": "Y a-t-il des Emails à Traiter ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "cc000003-0000-0000-0000-000000000005",
+      "name": "Fin — Inbox Vide",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "cc000003-0000-0000-0000-000000000006",
+      "name": "Boucle sur Chaque Email",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        900,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const emailItem = $input.first().json;\n\n// Extraire le corps de l'email (texte brut ou HTML)\nlet corps = '';\nif (emailItem.text) {\n  corps = emailItem.text;\n} else if (emailItem.snippet) {\n  corps = emailItem.snippet;\n} else if (emailItem.payload?.body?.data) {\n  corps = Buffer.from(emailItem.payload.body.data, 'base64').toString('utf-8');\n}\n\n// Limiter à 2000 caractères pour l'IA\ncorps = corps.substring(0, 2000);\n\nconst sujet = emailItem.subject || emailItem.payload?.headers?.find(h => h.name === 'Subject')?.value || '(sans objet)';\nconst expediteur = emailItem.from || emailItem.payload?.headers?.find(h => h.name === 'From')?.value || '';\n\n// Extraire l'adresse email de l'expéditeur\nconst emailMatch = expediteur.match(/<([^>]+)>/) || expediteur.match(/([\\w.-]+@[\\w.-]+\\.[a-z]{2,})/i);\nconst emailExp = emailMatch ? emailMatch[1] : expediteur;\n\nreturn [{\n  json: {\n    gmail_message_id: emailItem.id,\n    sujet: sujet,\n    corps: corps,\n    email_expediteur: emailExp,\n    expediteur_raw: expediteur\n  }\n}];"
+      },
+      "id": "cc000003-0000-0000-0000-000000000007",
+      "name": "Extraire Corps et Métadonnées Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "HTTP-Referer",
+              "value": "https://pipeline-automatique.com"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OPENROUTER_MODEL || 'mistralai/mistral-7b-instruct', max_tokens: 200, temperature: 0.1, messages: [{ role: 'system', content: 'Tu analyses des réponses email de prospection B2B. Tu réponds UNIQUEMENT en JSON valide sans markdown ni backticks. Format exact : {\"classification\":\"CHAUD\",\"résumé\":\"max 20 mots\",\"action_suggérée\":\"max 15 mots\"} CHAUD = intérêt explicite, demande de devis, question sur le prix, veut être rappelé. TIÈDE = ni oui ni non, demande info, pas maintenant, dans quelques mois. FROID = refus, pas intéressé, désinscription, hors cible, réponse automatique.' }, { role: 'user', content: 'Analyse cette réponse email :\\nObjet : ' + $json.sujet + '\\nContenu : ' + $json.corps }] }) }}",
+        "options": {
+          "timeout": 20000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000008",
+      "name": "Classifier Email via OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const openrouterResponse = $input.first().json;\nconst emailData = $('Extraire Corps et Métadonnées Email').item.json;\n\nlet classification = 'FROID';\nlet résumé = 'Pas de résumé disponible';\nlet action = 'Archiver';\n\ntry {\n  const contenu = openrouterResponse.choices?.[0]?.message?.content || '{}';\n  // Nettoyer les backticks ou markdown potentiels\n  const contenuNettoyé = contenu.replace(/```json?\\n?|```/g, '').trim();\n  const parsed = JSON.parse(contenuNettoyé);\n\n  classification = parsed.classification || 'FROID';\n  résumé = parsed['résumé'] || parsed.résumé || 'Pas de résumé';\n  action = parsed['action_suggérée'] || parsed.action_suggérée || 'Archiver';\n\n  // Valider la classification\n  if (!['CHAUD', 'TIÈDE', 'FROID'].includes(classification)) {\n    classification = 'FROID';\n  }\n} catch (err) {\n  // En cas d'erreur de parsing, marquer comme FROID\n  classification = 'FROID';\n  résumé = 'Erreur de classification — à vérifier manuellement';\n  action = 'Vérification manuelle requise';\n}\n\nreturn [{\n  json: {\n    ...emailData,\n    classification: classification,\n    résumé: résumé,\n    action_suggérée: action\n  }\n}];"
+      },
+      "id": "cc000003-0000-0000-0000-000000000009",
+      "name": "Parser Classification IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        420
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { property: 'Email', email: { equals: $json.email_expediteur } } }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000010",
+      "name": "Retrouver Prospect dans Notion",
+      "position": [
+        1780,
+        420
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const notionItems = $input.all();\nconst classifData = $('Parser Classification IA').item.json;\nconst page = notionItems[0]?.json;\nconst props = page?.properties || {};\nreturn [{ json: {\n  ...classifData,\n  notion_page_id:    page?.id || null,\n  nom_entreprise:    props.Nom?.title?.[0]?.plain_text || classifData.email_expediteur,\n  secteur_entreprise: props.Secteur?.select?.name || '',\n  ville_entreprise:   props.Ville?.rich_text?.[0]?.plain_text || '',\n  notion_url:         page?.url || '',\n  prospect_trouvé:    !!page?.id,\n}}];"
+      },
+      "id": "cc000003-0000-0000-0000-000000000011",
+      "name": "Enrichir avec Données Notion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-prospect-found",
+              "leftValue": "={{ $json.prospect_trouvé }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000012",
+      "name": "Prospect Trouvé dans Notion ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        420
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $json.notion_page_id }}",
+          "mode": "id"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Statut",
+              "type": "select",
+              "selectValue": "={{ $json.classification }}"
+            },
+            {
+              "key": "Résumé réponse",
+              "type": "rich_text",
+              "textContent": "={{ $json.résumé }}"
+            },
+            {
+              "key": "Action suggérée",
+              "type": "rich_text",
+              "textContent": "={{ $json.action_suggérée }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000013",
+      "name": "Mettre à Jour Prospect Notion",
+      "position": [
+        2440,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "cc000003-0000-0000-0000-000000000014",
+      "name": "Prospect Non Trouvé — Ignorer",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2440,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-chaud",
+              "leftValue": "={{ $('Enrichir avec Données Notion').item.json.classification }}",
+              "rightValue": "CHAUD",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000015",
+      "name": "Lead CHAUD ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2660,
+        300
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ '🔥 Lead CHAUD\\n\\n*' + $('Enrichir avec Données Notion').item.json.nom_entreprise + '*\\n' + $('Enrichir avec Données Notion').item.json.secteur_entreprise + ' · ' + $('Enrichir avec Données Notion').item.json.ville_entreprise + '\\n\\n📋 ' + $('Enrichir avec Données Notion').item.json.résumé + '\\n✅ Action : ' + $('Enrichir avec Données Notion').item.json.action_suggérée + '\\n\\n🔗 ' + ($('Enrichir avec Données Notion').item.json.notion_url || 'Voir Notion') }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000016",
+      "name": "Alerte Telegram — Lead Chaud",
+      "position": [
+        2880,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "markAsRead",
+        "messageId": "={{ $('Extraire Corps et Métadonnées Email').item.json.gmail_message_id }}"
+      },
+      "id": "cc000003-0000-0000-0000-000000000017",
+      "name": "Marquer Email comme Lu",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        420
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-credential-id",
+          "name": "Gmail Prospection"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "cc000003-0000-0000-0000-000000000018",
+      "name": "Déclencheur Erreur Globale",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        600
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_ERRORS_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ '[WF3-Qualification] ' + ($json.execution?.error?.message || 'Erreur').substring(0, 80) }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Workflow",
+              "type": "select",
+              "selectValue": "Qualification"
+            },
+            {
+              "key": "Message erreur",
+              "type": "rich_text",
+              "textContent": "={{ ($json.execution?.error?.message || '').substring(0, 1900) }}"
+            },
+            {
+              "key": "Données input",
+              "type": "rich_text",
+              "textContent": "={{ JSON.stringify($json).substring(0, 1900) }}"
+            },
+            {
+              "key": "Date",
+              "type": "date",
+              "date": "={{ new Date().toISOString() }}"
+            },
+            {
+              "key": "Résolu",
+              "type": "checkbox",
+              "checkboxValue": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "cc000003-0000-0000-0000-000000000019",
+      "name": "Logger Erreur dans Notion",
+      "position": [
+        460,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Déclencheur — Toutes les 2 Heures": {
+      "main": [
+        [
+          {
+            "node": "Lire Emails Non-Lus Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire Emails Non-Lus Gmail": {
+      "main": [
+        [
+          {
+            "node": "Y a-t-il des Emails à Traiter ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Y a-t-il des Emails à Traiter ?": {
+      "main": [
+        [
+          {
+            "node": "Fin — Inbox Vide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Boucle sur Chaque Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Boucle sur Chaque Email": {
+      "main": [
+        [
+          {
+            "node": "Extraire Corps et Métadonnées Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Extraire Corps et Métadonnées Email": {
+      "main": [
+        [
+          {
+            "node": "Classifier Email via OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classifier Email via OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Parser Classification IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parser Classification IA": {
+      "main": [
+        [
+          {
+            "node": "Retrouver Prospect dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrouver Prospect dans Notion": {
+      "main": [
+        [
+          {
+            "node": "Enrichir avec Données Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrichir avec Données Notion": {
+      "main": [
+        [
+          {
+            "node": "Prospect Trouvé dans Notion ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prospect Trouvé dans Notion ?": {
+      "main": [
+        [
+          {
+            "node": "Mettre à Jour Prospect Notion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prospect Non Trouvé — Ignorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mettre à Jour Prospect Notion": {
+      "main": [
+        [
+          {
+            "node": "Lead CHAUD ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead CHAUD ?": {
+      "main": [
+        [
+          {
+            "node": "Alerte Telegram — Lead Chaud",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marquer Email comme Lu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerte Telegram — Lead Chaud": {
+      "main": [
+        [
+          {
+            "node": "Marquer Email comme Lu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marquer Email comme Lu": {
+      "main": [
+        [
+          {
+            "node": "Boucle sur Chaque Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prospect Non Trouvé — Ignorer": {
+      "main": [
+        [
+          {
+            "node": "Marquer Email comme Lu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Déclencheur Erreur Globale": {
+      "main": [
+        [
+          {
+            "node": "Logger Erreur dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "33333333-3333-3333-3333-333333333333",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "wf-qualification-003",
+  "tags": [
+    {
+      "id": "tag-acq",
+      "name": "acquisition"
+    }
+  ]
+}

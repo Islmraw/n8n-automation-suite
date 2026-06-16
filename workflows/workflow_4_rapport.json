@@ -1,0 +1,355 @@
+{
+  "name": "Rapport Hebdo — Métriques Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📊 Workflow 4 — Rapport Hebdomadaire\n\nCumule toutes les métriques de la semaine depuis Notion, génère un rapport narratif via OpenRouter et l'envoie par email via Brevo.\n\n**Déclenchement :** Chaque vendredi à 17h00\n**Variables requises :** OPENROUTER_API_KEY, OPENROUTER_MODEL, BREVO_API_KEY, NOTION_API_KEY, NOTION_DATABASE_ID, EMAIL_EXPEDITEUR, NOM_EXPEDITEUR",
+        "height": 180,
+        "width": 660,
+        "color": 3
+      },
+      "id": "dd000004-0000-0000-0000-000000000001",
+      "name": "Note — Description du Workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 17 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000002",
+      "name": "Déclencheur — Vendredi 17h00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({}) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000003",
+      "name": "Récupérer Tous les Prospects Notion (Page 1)",
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prospects = $input.all().map(item => {\n  const props = item.json.properties || {};\n  return {\n    statut:           props.Statut?.select?.name || '',\n    dateAjout:        props['Date ajout']?.date?.start || null,\n    dateDernierEmail: props['Date dernier email']?.date?.start || null,\n    ca:               props['CA généré']?.number || 0,\n  };\n});\n\nconst maintenant = new Date();\nconst jourSemaine = maintenant.getDay();\nconst diffLundi   = jourSemaine === 0 ? -6 : 1 - jourSemaine;\nconst lundiSemaine = new Date(maintenant);\nlundiSemaine.setDate(maintenant.getDate() + diffLundi);\nlundiSemaine.setHours(0, 0, 0, 0);\n\nconst jan4    = new Date(maintenant.getFullYear(), 0, 4);\nconst weekNum = Math.ceil(((maintenant - jan4) / 86400000 + jan4.getDay() + 1) / 7);\n\nlet prospects_semaine = 0, emails_j0 = 0, emails_relance = 0;\nlet rep_chaud = 0, rep_tiede = 0, rep_froid = 0;\nlet leads_chauds_total = 0, rdv_total = 0, signés_total = 0, ca_total = 0;\n\nfor (const p of prospects) {\n  const ajout  = p.dateAjout        ? new Date(p.dateAjout)        : null;\n  const dernier = p.dateDernierEmail ? new Date(p.dateDernierEmail) : null;\n  if (ajout  && ajout  >= lundiSemaine) prospects_semaine++;\n  if (dernier && dernier >= lundiSemaine) {\n    if (p.statut === 'Email J0')    emails_j0++;\n    if (['Relance J+3','Relance J+7'].includes(p.statut)) emails_relance++;\n    if (p.statut === 'CHAUD')  rep_chaud++;\n    if (p.statut === 'TIÈDE')  rep_tiede++;\n    if (p.statut === 'FROID')  rep_froid++;\n  }\n  if (p.statut === 'CHAUD')   leads_chauds_total++;\n  if (p.statut === 'RDV pris') rdv_total++;\n  if (p.statut === 'Signé')   { signés_total++; ca_total += p.ca; }\n}\n\nconst emails_envoyés = emails_j0 + emails_relance;\nconst réponses       = rep_chaud + rep_tiede + rep_froid;\nconst taux_réponse   = emails_envoyés > 0 ? Math.round(réponses / emails_envoyés * 100) : 0;\n\nreturn [{ json: {\n  semaine: weekNum, année: maintenant.getFullYear(),\n  total_prospects: prospects.length,\n  prospects_semaine, emails_envoyés, emails_j0, emails_relance,\n  réponses, rep_chaud, rep_tiede, rep_froid, taux_réponse,\n  leads_chauds_total, rdv_total, signés_total, ca_total,\n}}];"
+      },
+      "id": "dd000004-0000-0000-0000-000000000008",
+      "name": "Calculer Métriques de la Semaine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.OPENROUTER_API_KEY }}"
+            },
+            {
+              "name": "HTTP-Referer",
+              "value": "https://pipeline-automatique.com"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OPENROUTER_MODEL || 'mistralai/mistral-7b-instruct', max_tokens: 400, messages: [{ role: 'system', content: 'Tu es un assistant analytique pour une agence web. Tu rédiges des rapports hebdomadaires concis et actionnables.' }, { role: 'user', content: 'Rédige un rapport hebdomadaire de prospection en 5 lignes maximum avec ces métriques :\\n- Semaine ' + $json.semaine + ' / ' + $json.année + '\\n- Prospects scrapés : ' + $json.prospects_semaine + '\\n- Emails envoyés : ' + $json.emails_envoyés_semaine + ' (J0: ' + $json.emails_j0_semaine + ', relances: ' + $json.emails_relance_semaine + ')\\n- Réponses : ' + $json.réponses_semaine + ' (CHAUD: ' + $json.réponses_chaud + ', TIÈDE: ' + $json.réponses_tiède + ', FROID: ' + $json.réponses_froid + ')\\n- Taux de réponse : ' + $json.taux_réponse + '%\\n- Leads chauds total : ' + $json.leads_chauds_total + '\\n- RDV pris total : ' + $json.rdv_pris_total + '\\n- Contrats signés : ' + $json.signés_total + ' (' + $json.ca_total + '€ CA)\\n\\nInclure : 1 point positif notable et 1 recommandation concrète pour la semaine suivante.' }] }) }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 2,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000009",
+      "name": "Générer Rapport Narratif via OpenRouter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const métriques = $('Calculer Métriques de la Semaine').item.json;\nconst openrouterResponse = $input.first().json;\n\nconst analyseNarrative = openrouterResponse.choices?.[0]?.message?.content || 'Rapport non disponible.';\n\n// Construire l'email HTML du rapport\nconst htmlContent = `\n<!DOCTYPE html>\n<html lang=\"fr\">\n<head><meta charset=\"UTF-8\"><style>\n  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #f4f3f0; }\n  .card { background: #fff; border-radius: 12px; padding: 24px; margin: 16px 0; border: 0.5px solid rgba(0,0,0,0.09); }\n  .header { text-align: center; margin-bottom: 24px; }\n  .header h1 { color: #1a1a18; font-size: 22px; margin: 0; }\n  .header p { color: #6b6b67; font-size: 14px; margin: 4px 0 0; }\n  .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }\n  .metric { text-align: center; padding: 16px; background: #f4f3f0; border-radius: 8px; }\n  .metric .value { font-size: 28px; font-weight: 500; color: #1a1a18; }\n  .metric .value.green { color: #1D9E75; }\n  .metric .value.orange { color: #D85A30; }\n  .metric .label { font-size: 11px; color: #9b9b96; margin-top: 4px; }\n  .narrative { line-height: 1.6; color: #1a1a18; font-size: 14px; white-space: pre-line; }\n  .footer { text-align: center; color: #9b9b96; font-size: 11px; margin-top: 24px; }\n</style></head>\n<body>\n  <div class=\"header\">\n    <h1>📊 Rapport Pipeline — Semaine ${métriques.semaine}</h1>\n    <p>${métriques.année} · Généré automatiquement</p>\n  </div>\n\n  <div class=\"card\">\n    <div class=\"metrics-grid\">\n      <div class=\"metric\"><div class=\"value\">${métriques.prospects_semaine}</div><div class=\"label\">Scrapés cette semaine</div></div>\n      <div class=\"metric\"><div class=\"value\">${métriques.emails_envoyés_semaine}</div><div class=\"label\">Emails envoyés</div></div>\n      <div class=\"metric\"><div class=\"value\">${métriques.taux_réponse}%</div><div class=\"label\">Taux de réponse</div></div>\n      <div class=\"metric\"><div class=\"value orange\">${métriques.leads_chauds_total}</div><div class=\"label\">Leads chauds total</div></div>\n      <div class=\"metric\"><div class=\"value\">${métriques.rdv_pris_total}</div><div class=\"label\">RDV pris total</div></div>\n      <div class=\"metric\"><div class=\"value green\">${métriques.ca_total.toLocaleString('fr-FR')}€</div><div class=\"label\">CA signé total</div></div>\n    </div>\n  </div>\n\n  <div class=\"card\">\n    <h2 style=\"font-size:16px;margin:0 0 12px;color:#1a1a18;\">Analyse de la semaine</h2>\n    <div class=\"narrative\">${analyseNarrative}</div>\n  </div>\n\n  <div class=\"card\" style=\"background:#f4f3f0;\">\n    <p style=\"margin:0;font-size:13px;color:#6b6b67;\">\n      📬 J0 envoyés : <strong>${métriques.emails_j0_semaine}</strong> &nbsp;·&nbsp;\n      🔄 Relances : <strong>${métriques.emails_relance_semaine}</strong> &nbsp;·&nbsp;\n      🔥 CHAUD : <strong>${métriques.réponses_chaud}</strong> &nbsp;·&nbsp;\n      🌡️ TIÈDE : <strong>${métriques.réponses_tiède}</strong> &nbsp;·&nbsp;\n      ❄️ FROID : <strong>${métriques.réponses_froid}</strong>\n    </p>\n  </div>\n\n  <div class=\"footer\">Pipeline Acquisition Automatisé · N8N + IA</div>\n</body></html>`;\n\nreturn [{\n  json: {\n    ...métriques,\n    analyse_narrative: analyseNarrative,\n    html_rapport: htmlContent,\n    sujet_email: `📊 Rapport Pipeline — Semaine ${métriques.semaine} / ${métriques.année}`\n  }\n}];"
+      },
+      "id": "dd000004-0000-0000-0000-000000000010",
+      "name": "Assembler Email HTML du Rapport",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        420
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.sendinblue",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "toEmail": "={{ $env.EMAIL_EXPEDITEUR }}",
+        "subject": "={{ $json.sujet_email }}",
+        "emailType": "html",
+        "message": "={{ $json.html_rapport }}",
+        "additionalFields": {
+          "senderName": "={{ $env.NOM_EXPEDITEUR }}",
+          "senderEmail": "={{ $env.EMAIL_EXPEDITEUR }}"
+        }
+      },
+      "credentials": {
+        "sendInBlueApi": {
+          "id": "brevo-cred-id",
+          "name": "Brevo"
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000011",
+      "name": "Envoyer Rapport par Email via Brevo",
+      "position": [
+        1780,
+        420
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ '📊 *Rapport Semaine ' + $('Assembler Email HTML du Rapport').item.json.semaine + '* envoyé !\\n\\n📬 ' + $('Assembler Email HTML du Rapport').item.json.emails_envoyés + ' emails · 🔥 ' + $('Assembler Email HTML du Rapport').item.json.leads_chauds_total + ' leads chauds · 💰 ' + $('Assembler Email HTML du Rapport').item.json.ca_total + '€ CA' }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000012",
+      "name": "Notification Telegram — Rapport Envoyé",
+      "position": [
+        2000,
+        420
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {},
+      "id": "dd000004-0000-0000-0000-000000000013",
+      "name": "Déclencheur Erreur Globale",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_ERRORS_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ '[WF4-Rapport] ' + ($json.execution?.error?.message || 'Erreur').substring(0, 80) }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Workflow",
+              "type": "select",
+              "selectValue": "Rapport"
+            },
+            {
+              "key": "Message erreur",
+              "type": "rich_text",
+              "textContent": "={{ ($json.execution?.error?.message || '').substring(0, 1900) }}"
+            },
+            {
+              "key": "Données input",
+              "type": "rich_text",
+              "textContent": "={{ JSON.stringify($json).substring(0, 1900) }}"
+            },
+            {
+              "key": "Date",
+              "type": "date",
+              "date": "={{ new Date().toISOString() }}"
+            },
+            {
+              "key": "Résolu",
+              "type": "checkbox",
+              "checkboxValue": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "dd000004-0000-0000-0000-000000000014",
+      "name": "Logger Erreur dans Notion",
+      "position": [
+        460,
+        560
+      ]
+    }
+  ],
+  "connections": {
+    "Déclencheur — Vendredi 17h00": {
+      "main": [
+        [
+          {
+            "node": "Récupérer Tous les Prospects Notion (Page 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Récupérer Tous les Prospects Notion (Page 1)": {
+      "main": [
+        [
+          {
+            "node": "Calculer Métriques de la Semaine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculer Métriques de la Semaine": {
+      "main": [
+        [
+          {
+            "node": "Générer Rapport Narratif via OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Générer Rapport Narratif via OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "Assembler Email HTML du Rapport",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assembler Email HTML du Rapport": {
+      "main": [
+        [
+          {
+            "node": "Envoyer Rapport par Email via Brevo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Envoyer Rapport par Email via Brevo": {
+      "main": [
+        [
+          {
+            "node": "Notification Telegram — Rapport Envoyé",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Déclencheur Erreur Globale": {
+      "main": [
+        [
+          {
+            "node": "Logger Erreur dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "44444444-4444-4444-4444-444444444444",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "wf-rapport-004",
+  "tags": [
+    {
+      "id": "tag-acq",
+      "name": "acquisition"
+    }
+  ]
+}

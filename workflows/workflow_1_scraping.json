@@ -1,0 +1,658 @@
+{
+  "name": "Scraping Hebdo — Google Maps & Enrichissement",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🔍 Workflow 1 — Scraping & Enrichissement\n\nScrape les entreprises locales sans site web via Apify Google Places, enrichit les contacts via Apollo.io et insère les nouveaux prospects dans Notion.\n\n**Déclenchement :** Chaque lundi à 08h00\n**Variables requises :** APIFY_API_TOKEN, APOLLO_API_KEY, NOTION_API_KEY, NOTION_DATABASE_ID, NOTION_ERRORS_DATABASE_ID, VILLE_CIBLE",
+        "height": 200,
+        "width": 660,
+        "color": 7
+      },
+      "id": "aa000001-0000-0000-0000-000000000001",
+      "name": "Note — Description du Workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000002",
+      "name": "Déclencheur — Lundi 08h00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ville = $env.VILLE_CIBLE || 'Paris';\nconst secteurs = [\n  'restaurants',\n  'artisans',\n  'coiffeurs',\n  'plombiers',\n  'électriciens',\n  'menuisiers',\n  'cabinets comptables',\n  'agences immobilières',\n  'coachs sportifs',\n  'kinésithérapeutes'\n];\n\nreturn secteurs.map(s => ({\n  json: { query: `${s} ${ville}`, secteur: s, ville: ville }\n}));"
+      },
+      "id": "aa000001-0000-0000-0000-000000000003",
+      "name": "Générer les Requêtes par Secteur",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "aa000001-0000-0000-0000-000000000004",
+      "name": "Boucle sur Chaque Secteur",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/compass~crawler-google-places/runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.APIFY_API_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ searchStringsArray: [$json.query], maxCrawledPlacesPerSearch: 20, language: 'fr' }) }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000005",
+      "name": "Lancer Scraping Apify Google Places",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "value": 30,
+        "options": {}
+      },
+      "id": "aa000001-0000-0000-0000-000000000006",
+      "name": "Attendre 30s — Fin du Run Apify",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        300
+      ],
+      "webhookId": "wait-apify-run-001"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.apify.com/v2/acts/compass~crawler-google-places/runs/last/dataset/items?token=' + $env.APIFY_API_TOKEN + '&format=json&clean=true' }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000007",
+      "name": "Récupérer Résultats Apify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst cinqAnsMs = 5 * 365 * 24 * 60 * 60 * 1000;\nconst maintenant = Date.now();\nconst results = [];\n\nfor (const item of items) {\n  const place = item.json;\n\n  // Garder uniquement les lieux sans site web\n  const sanssite = !place.website || place.website.trim() === '';\n\n  // Ou avec un site dont le domaine semble très ancien (heuristique sur l'URL)\n  // La vérification réelle de Last-Modified nécessiterait un appel supplémentaire\n  // On conserve tous les sans-site pour l'enrichissement\n  if (!sanssite) continue;\n\n  // Normaliser les données\n  const prospect = {\n    nom: place.title || place.name || 'Inconnu',\n    secteur: $('Boucle sur Chaque Secteur').item.json.secteur || 'Autre',\n    ville: $('Boucle sur Chaque Secteur').item.json.ville || 'Inconnue',\n    telephone: place.phone || place.phoneUnformatted || '',\n    adresse: place.address || '',\n    site_existant: false,\n    google_maps_url: place.url || '',\n    note_google: place.totalScore || null,\n    nombre_avis: place.reviewsCount || 0\n  };\n\n  results.push({ json: prospect });\n}\n\nreturn results;"
+      },
+      "id": "aa000001-0000-0000-0000-000000000008",
+      "name": "Filtrer Entreprises Sans Site Web",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "aa000001-0000-0000-0000-000000000009",
+      "name": "Boucle sur Chaque Prospect",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/people/match",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.APOLLO_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ organization_name: $json.nom, reveal_personal_emails: false, reveal_phone_number: false }) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": {
+            "enabled": true,
+            "maxTries": 2,
+            "waitBetweenTries": 1000
+          }
+        }
+      },
+      "continueOnFail": true,
+      "id": "aa000001-0000-0000-0000-000000000010",
+      "name": "Enrichissement Apollo — Décideur",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst apolloData = item.json;\n\n// Enrichissement Apollo : extraire les données du contact\nconst person = apolloData.person || {};\nconst org = apolloData.organization || {};\n\nreturn [{\n  json: {\n    // Données scraping (passées depuis le nœud précédent)\n    nom: $('Boucle sur Chaque Prospect').item.json.nom,\n    secteur: $('Boucle sur Chaque Prospect').item.json.secteur,\n    ville: $('Boucle sur Chaque Prospect').item.json.ville,\n    telephone: $('Boucle sur Chaque Prospect').item.json.telephone || person.phone_numbers?.[0]?.raw_number || '',\n    adresse: $('Boucle sur Chaque Prospect').item.json.adresse,\n    site_existant: $('Boucle sur Chaque Prospect').item.json.site_existant,\n    google_maps_url: $('Boucle sur Chaque Prospect').item.json.google_maps_url,\n    // Données Apollo\n    email: person.email || '',\n    prenom: person.first_name || '',\n    nom_contact: person.last_name || '',\n    linkedin_url: person.linkedin_url || '',\n    titre_poste: person.title || ''\n  }\n}];"
+      },
+      "id": "aa000001-0000-0000-0000-000000000011",
+      "name": "Extraire Contact Apollo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        300
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { property: 'Nom', title: { equals: $json.nom } } }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000012",
+      "name": "Vérifier Doublon dans Notion",
+      "position": [
+        2440,
+        300
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const notionItems = $input.all();\nconst prospectData = $('Extraire Contact Apollo').item.json;\nreturn [{ json: { ...prospectData, doublon_existe: notionItems.length > 0 } }];"
+      },
+      "id": "aa000001-0000-0000-0000-000000000013",
+      "name": "Marquer Doublon ou Nouveau",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-doublon",
+              "leftValue": "={{ $json.doublon_existe }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000014",
+      "name": "Est un Doublon ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "aa000001-0000-0000-0000-000000000015",
+      "name": "Ignorer — Prospect Déjà Présent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3100,
+        180
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ $json.nom }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Secteur",
+              "type": "select",
+              "selectValue": "={{ ($json.secteur || 'Autre').charAt(0).toUpperCase() + ($json.secteur || 'autre').slice(1) }}"
+            },
+            {
+              "key": "Ville",
+              "type": "rich_text",
+              "textContent": "={{ $json.ville || \"\" }}"
+            },
+            {
+              "key": "Email",
+              "type": "email",
+              "emailValue": "={{ $json.email || \"\" }}"
+            },
+            {
+              "key": "Téléphone",
+              "type": "phone_number",
+              "phoneValue": "={{ $json.telephone || \"\" }}"
+            },
+            {
+              "key": "LinkedIn",
+              "type": "url",
+              "urlValue": "={{ $json.linkedin_url || \"\" }}"
+            },
+            {
+              "key": "Site existant",
+              "type": "checkbox",
+              "checkboxValue": "={{ $json.site_existant === true }}"
+            },
+            {
+              "key": "Statut",
+              "type": "select",
+              "selectValue": "À contacter"
+            },
+            {
+              "key": "Date ajout",
+              "type": "date",
+              "date": "={{ new Date().toISOString() }}"
+            },
+            {
+              "key": "Source",
+              "type": "select",
+              "selectValue": "Google Maps"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000016",
+      "name": "Créer Prospect dans Notion",
+      "position": [
+        3100,
+        420
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "aa000001-0000-0000-0000-000000000017",
+      "name": "Fin — Prospect Ajouté",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3320,
+        420
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "aa000001-0000-0000-0000-000000000018",
+      "name": "Déclencheur Erreur Globale",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_ERRORS_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "={{ '[WF1-Scraping] ' + ($json.execution?.error?.message || 'Erreur').substring(0, 80) }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Workflow",
+              "type": "select",
+              "selectValue": "Scraping"
+            },
+            {
+              "key": "Message erreur",
+              "type": "rich_text",
+              "textContent": "={{ ($json.execution?.error?.message || '').substring(0, 1900) }}"
+            },
+            {
+              "key": "Données input",
+              "type": "rich_text",
+              "textContent": "={{ JSON.stringify($json).substring(0, 1900) }}"
+            },
+            {
+              "key": "Date",
+              "type": "date",
+              "date": "={{ new Date().toISOString() }}"
+            },
+            {
+              "key": "Résolu",
+              "type": "checkbox",
+              "checkboxValue": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "aa000001-0000-0000-0000-000000000019",
+      "name": "Logger Erreur dans Notion",
+      "position": [
+        460,
+        560
+      ]
+    }
+  ],
+  "connections": {
+    "Déclencheur — Lundi 08h00": {
+      "main": [
+        [
+          {
+            "node": "Générer les Requêtes par Secteur",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Générer les Requêtes par Secteur": {
+      "main": [
+        [
+          {
+            "node": "Boucle sur Chaque Secteur",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Boucle sur Chaque Secteur": {
+      "main": [
+        [
+          {
+            "node": "Lancer Scraping Apify Google Places",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Lancer Scraping Apify Google Places": {
+      "main": [
+        [
+          {
+            "node": "Attendre 30s — Fin du Run Apify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendre 30s — Fin du Run Apify": {
+      "main": [
+        [
+          {
+            "node": "Récupérer Résultats Apify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Récupérer Résultats Apify": {
+      "main": [
+        [
+          {
+            "node": "Filtrer Entreprises Sans Site Web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrer Entreprises Sans Site Web": {
+      "main": [
+        [
+          {
+            "node": "Boucle sur Chaque Prospect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Boucle sur Chaque Prospect": {
+      "main": [
+        [
+          {
+            "node": "Enrichissement Apollo — Décideur",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Enrichissement Apollo — Décideur": {
+      "main": [
+        [
+          {
+            "node": "Extraire Contact Apollo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraire Contact Apollo": {
+      "main": [
+        [
+          {
+            "node": "Vérifier Doublon dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vérifier Doublon dans Notion": {
+      "main": [
+        [
+          {
+            "node": "Marquer Doublon ou Nouveau",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marquer Doublon ou Nouveau": {
+      "main": [
+        [
+          {
+            "node": "Est un Doublon ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Est un Doublon ?": {
+      "main": [
+        [
+          {
+            "node": "Ignorer — Prospect Déjà Présent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Créer Prospect dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Créer Prospect dans Notion": {
+      "main": [
+        [
+          {
+            "node": "Fin — Prospect Ajouté",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Déclencheur Erreur Globale": {
+      "main": [
+        [
+          {
+            "node": "Logger Erreur dans Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "versionId": "11111111-1111-1111-1111-111111111111",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "wf-scraping-001",
+  "tags": [
+    {
+      "id": "tag-acq",
+      "name": "acquisition"
+    }
+  ]
+}

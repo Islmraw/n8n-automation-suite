@@ -1,0 +1,152 @@
+{
+  "name": "[Conciergerie] - Identifier Appelant - Webhook",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📞 WF-C1 — Identifier l'Appelant\n\nReçoit un appel de Vapi avec le numéro de téléphone, cherche la réservation active dans Notion et retourne les données voyageur en <150ms.\n\n**Webhook :** POST /webhook/vapi/identify\n**Variables N8N requises :** NOTION_API_KEY, NOTION_CONCIERGERIE_BOOKINGS_DB\n**Credential :** Notion API",
+        "height": 160,
+        "width": 680,
+        "color": 6
+      },
+      "id": "ce000001-0000-0000-0000-000000000001",
+      "name": "Note — Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [0, 20]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi/identify",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ce000001-0000-0000-0000-000000000002",
+      "name": "Webhook — Vapi Identify",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "conciergerie-identify"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extraire et normaliser le numéro de téléphone depuis le payload Vapi\nconst body = $json.body || $json;\nconst message = body.message || body;\n\n// Support format Vapi v1 et v2\nconst toolCallList = message.toolCallList || [];\nconst toolCall = toolCallList[0] || {};\nconst args = JSON.parse(toolCall.function?.arguments || '{}');\n\n// Fallback: le phone peut être directement dans le body (tests Postman)\nconst rawPhone = args.phone || body.phone || '';\n\n// Normaliser vers format E.164 français\nlet phone = rawPhone.replace(/[\\s\\-\\.\\(\\)]/g, '');\nif (phone.startsWith('0') && phone.length === 10) {\n  phone = '+33' + phone.slice(1);\n} else if (phone.startsWith('33') && !phone.startsWith('+')) {\n  phone = '+' + phone;\n}\n\nreturn [{ json: {\n  phone,\n  rawPhone,\n  toolCallId: toolCall.id || 'test-call'\n}}];"
+      },
+      "id": "ce000001-0000-0000-0000-000000000003",
+      "name": "Normaliser Téléphone",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_CONCIERGERIE_BOOKINGS_DB }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 1,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { and: [ { property: 'guest_phone', rich_text: { equals: $json.phone } }, { property: 'check_out_date', date: { on_or_after: new Date().toISOString().split('T')[0] } } ] } }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "ce000001-0000-0000-0000-000000000004",
+      "name": "Chercher Réservation Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [680, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const toolCallId = $('Normaliser Téléphone').item.json.toolCallId;\nconst phone = $('Normaliser Téléphone').item.json.phone;\nconst items = $input.all();\n\n// Vérifier si une réservation a été trouvée\nconst found = items.length > 0 && items[0].json && items[0].json.id;\n\nif (!found) {\n  return [{ json: {\n    results: [{\n      toolCallId,\n      result: JSON.stringify({\n        found: false,\n        message: \"Aucune réservation active trouvée pour ce numéro. Je vais vous mettre en relation avec notre équipe.\"\n      })\n    }]\n  }}];\n}\n\nconst page = items[0].json;\nconst props = page.properties || {};\n\nconst getText = (p) => p?.rich_text?.[0]?.plain_text || p?.title?.[0]?.plain_text || '';\nconst getSelect = (p) => p?.select?.name || '';\nconst getDate = (p) => p?.date?.start || '';\n\nreturn [{ json: {\n  results: [{\n    toolCallId,\n    result: JSON.stringify({\n      found: true,\n      booking_id: page.id,\n      guest_name: getText(props.guest_name),\n      property_id: getText(props.property_id),\n      check_in: getDate(props.check_in_date),\n      check_out: getDate(props.check_out_date),\n      language: getSelect(props.guest_language) || 'fr',\n      platform: getSelect(props.platform),\n      special_requests: getText(props.special_requests)\n    })\n  }]\n}}];"
+      },
+      "id": "ce000001-0000-0000-0000-000000000005",
+      "name": "Formater Réponse Vapi",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "ce000001-0000-0000-0000-000000000006",
+      "name": "Répondre à Vapi",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "⚠️ *[WF-C1] Erreur Identifier Appelant*\n\nErreur lors de l'identification voyageur.\nContexte: {{ JSON.stringify($json) }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000001-0000-0000-0000-000000000007",
+      "name": "Alerte Erreur Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [900, 480]
+    },
+    {
+      "parameters": {
+        "errorMessage": "Error: [Conciergerie] - Identify Caller - Notion lookup failed\nContext: {{ JSON.stringify($json) }}"
+      },
+      "id": "ce000001-0000-0000-0000-000000000008",
+      "name": "Stop et Erreur",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [1120, 480]
+    }
+  ],
+  "connections": {
+    "Webhook — Vapi Identify": {
+      "main": [[{ "node": "Normaliser Téléphone", "type": "main", "index": 0 }]]
+    },
+    "Normaliser Téléphone": {
+      "main": [[{ "node": "Chercher Réservation Notion", "type": "main", "index": 0 }]]
+    },
+    "Chercher Réservation Notion": {
+      "main": [
+        [{ "node": "Formater Réponse Vapi", "type": "main", "index": 0 }],
+        [{ "node": "Alerte Erreur Telegram", "type": "main", "index": 0 }]
+      ]
+    },
+    "Formater Réponse Vapi": {
+      "main": [[{ "node": "Répondre à Vapi", "type": "main", "index": 0 }]]
+    },
+    "Alerte Erreur Telegram": {
+      "main": [[{ "node": "Stop et Erreur", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": ""
+  },
+  "tags": [{ "name": "Conciergerie" }]
+}

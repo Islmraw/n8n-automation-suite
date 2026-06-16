@@ -1,0 +1,232 @@
+{
+  "name": "[Conciergerie] - Commandes Fondatrice - Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🤖 WF-C6 — Interface Telegram Fondatrice\n\nPermets à la fondatrice de gérer la conciergerie via Telegram.\n\n**Commandes disponibles :**\n- /ajouter-bien → Instructions + lien formulaire Notion\n- /voir-appels → 10 derniers appels avec statut\n- /stats → Rapport immédiat (appelle WF-C5)\n- /aide → Liste des commandes\n\n**Variable N8N requise :** TELEGRAM_CHAT_ID, NOTION_CONCIERGERIE_CALLS_DB",
+        "height": 180,
+        "width": 760,
+        "color": 5
+      },
+      "id": "ce000006-0000-0000-0000-000000000001",
+      "name": "Note — Description",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [0, 20]
+    },
+    {
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000002",
+      "name": "Telegram Trigger — Message Reçu",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extraire la commande et vérifier que c'est le bon chat\nconst msg = $json.message || {};\nconst chatId = msg.chat?.id?.toString() || '';\nconst text = (msg.text || '').trim().toLowerCase();\nconst authorizedChatId = $env.TELEGRAM_CHAT_ID;\n\n// Sécurité : ignorer les messages d'autres chats\nif (chatId !== authorizedChatId.toString()) {\n  return [];\n}\n\nconst command = text.split(' ')[0];\nreturn [{ json: { command, chatId, fromName: msg.from?.first_name || 'Fondatrice' } }];"
+      },
+      "id": "ce000006-0000-0000-0000-000000000003",
+      "name": "Extraire Commande",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.command }}", "rightValue": "/ajouter-bien", "operator": { "type": "string", "operation": "equals" } }], "combinator": "and" } },
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.command }}", "rightValue": "/voir-appels", "operator": { "type": "string", "operation": "equals" } }], "combinator": "and" } },
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.command }}", "rightValue": "/stats", "operator": { "type": "string", "operation": "equals" } }], "combinator": "and" } },
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.command }}", "rightValue": "/aide", "operator": { "type": "string", "operation": "equals" } }], "combinator": "and" } }
+          ]
+        },
+        "fallbackOutput": "extra"
+      },
+      "id": "ce000006-0000-0000-0000-000000000004",
+      "name": "Router Commandes",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "🏠 *Ajouter un nouveau logement*\n\nPour ajouter un bien, remplissez le formulaire Notion avec toutes les informations :\n\n1️⃣ Ouvrez le lien ci-dessous\n2️⃣ Cliquez *+ New* dans la base Properties\n3️⃣ Remplissez tous les champs (WiFi, codes, directions...)\n4️⃣ Cochez *active* pour l'activer\n\n🔗 [Ouvrir la base Properties](https://notion.so) ← remplacer avec votre URL Notion\n\n_Astuce : copiez un bien existant et modifiez les informations !_",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000005",
+      "name": "Réponse Ajouter Bien",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [900, 100]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_CONCIERGERIE_CALLS_DB }}",
+          "mode": "id"
+        },
+        "returnAll": false,
+        "limit": 10,
+        "filterType": "json",
+        "filterJson": "={{ JSON.stringify({ filter: { property: 'call_date', date: { is_not_empty: true } }, sorts: [{ property: 'call_date', direction: 'descending' }] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "notion-cred-id",
+          "name": "Notion API"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000006",
+      "name": "Récupérer 10 Derniers Appels",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [900, 260],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const calls = $input.all();\n\nif (calls.length === 0) {\n  return [{ json: { text: '📞 *Derniers appels*\\n\\nAucun appel enregistré pour le moment.' } }];\n}\n\nconst getText = (p) => p?.rich_text?.[0]?.plain_text || p?.title?.[0]?.plain_text || '';\nconst getCheck = (p) => p?.checkbox || false;\nconst getDate = (p) => p?.date?.start ? new Date(p.date.start).toLocaleDateString('fr-FR') : '';\n\nlet lines = '📞 *10 derniers appels*\\n\\n';\nfor (const call of calls) {\n  const props = call.json?.properties || {};\n  const guest = getText(props.guest_name) || '?';\n  const prop = getText(props.property_id) || '?';\n  const date = getDate(props.call_date);\n  const resolved = getCheck(props.resolved);\n  const escalated = getCheck(props.escalated);\n  \n  const status = escalated ? '🚨' : (resolved ? '✅' : '⚠️');\n  lines += `${status} ${date} — *${guest}* (${prop})\\n`;\n}\n\nreturn [{ json: { text: lines } }];"
+      },
+      "id": "ce000006-0000-0000-0000-000000000007",
+      "name": "Formater Liste Appels",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 260]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000008",
+      "name": "Envoyer Liste Appels",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1300, 260]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "📊 Génération du rapport en cours...\n\n_Veuillez patienter quelques secondes._",
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000009",
+      "name": "Message Patienter Stats",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REMPLACER_PAR_ID_WF_C5",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "ce000006-0000-0000-0000-000000000010",
+      "name": "Exécuter WF-C5 Stats",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [1100, 400]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "🤖 *Commandes disponibles — Conciergerie IA*\n\n/ajouter-bien — Ajouter un nouveau logement\n/voir-appels — Voir les 10 derniers appels\n/stats — Rapport de la semaine\n/aide — Afficher cette aide\n\n*Légende des statuts :*\n✅ Résolu par l'IA\n⚠️ Non résolu\n🚨 Escaladé (vous avez été contactée)",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-cred-id",
+          "name": "Telegram"
+        }
+      },
+      "id": "ce000006-0000-0000-0000-000000000011",
+      "name": "Réponse Aide",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [900, 540]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger — Message Reçu": {
+      "main": [[{ "node": "Extraire Commande", "type": "main", "index": 0 }]]
+    },
+    "Extraire Commande": {
+      "main": [[{ "node": "Router Commandes", "type": "main", "index": 0 }]]
+    },
+    "Router Commandes": {
+      "main": [
+        [{ "node": "Réponse Ajouter Bien", "type": "main", "index": 0 }],
+        [{ "node": "Récupérer 10 Derniers Appels", "type": "main", "index": 0 }],
+        [{ "node": "Message Patienter Stats", "type": "main", "index": 0 }],
+        [{ "node": "Réponse Aide", "type": "main", "index": 0 }]
+      ]
+    },
+    "Récupérer 10 Derniers Appels": {
+      "main": [[{ "node": "Formater Liste Appels", "type": "main", "index": 0 }]]
+    },
+    "Formater Liste Appels": {
+      "main": [[{ "node": "Envoyer Liste Appels", "type": "main", "index": 0 }]]
+    },
+    "Message Patienter Stats": {
+      "main": [[{ "node": "Exécuter WF-C5 Stats", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [{ "name": "Conciergerie" }]
+}
